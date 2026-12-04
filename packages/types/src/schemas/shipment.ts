@@ -317,6 +317,8 @@ export const shipmentSchema = auditFieldsSchema.extend({
   dispatchedAt: z.string().nullable(),
   deliveredAt: z.string().nullable(),
   closedAt: z.string().nullable(),
+  /** When the trip was called off. Null on every trip that was not. */
+  cancelledAt: z.string().nullable().default(null),
 
   /**
    * The rate chain, all computed by the API.

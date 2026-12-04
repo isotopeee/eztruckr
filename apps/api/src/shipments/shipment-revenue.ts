@@ -1,6 +1,7 @@
 import {
   money,
   PaymentVerificationStatus,
+  ShipmentStatus,
   sum,
   toDecimalString,
   type Money,
@@ -18,6 +19,20 @@ import type { PrismaService } from '../prisma/prisma.service';
  * exists to refuse.
  */
 export const COUNTED_CHARGE = { verificationStatus: PaymentVerificationStatus.VERIFIED } as const;
+
+/**
+ * What the trip's freight is billed at: its gross rate, or nothing once it is
+ * CANCELLED. A called-off trip ran no freight, so it owes none — and the amount
+ * due, the receivables list and gross profit all ask here so none of them can
+ * go on chasing the client for a trip that never happened. Its charges need no
+ * such rule: cancelling is refused while any are recorded, and adding one to a
+ * cancelled trip is refused by `areChargesEditable`.
+ */
+export function billedGrossRate(shipment: { status: number; grossRate: { toString(): string } }): {
+  toString(): string;
+} {
+  return shipment.status === ShipmentStatus.CANCELLED ? '0' : shipment.grossRate;
+}
 
 /**
  * The lines whose change makes computed commissions stale: anything but a

@@ -273,6 +273,12 @@ deduction.
   on every trip the one that cannot be recorded. Symmetrically, **closing does not require the
   client to have paid**: `assertReadyToClose` asks about the crew's cash and deliberately not the
   client's, or a crew payout would wait on somebody else's accounts payable.
+- **CANCELLED (8) is a terminal status, not a removal.** From DRAFT or DISPATCHED only, by
+  `CAN_WRITE_SHIPMENTS`, via the ordinary transition; refused while anything is recorded against
+  the trip (dispatch's removal probes plus a paid TPC), so it never has money to explain. It stays
+  listed, stamps `cancelledAt` (CHECK-paired to the status), soft-deletes its empty cash accounts,
+  bills nothing (`billedGrossRate`) and is excluded from the P&L. `isShipmentFinal` is the one
+  "closed to writes" bound COMPLETED and CANCELLED share. Final: a trip that comes back is rebooked.
 - **`PaymentMethod` is its own code set, not `DisbursementMode` widened.** The first three codes
   agree; the fourth, CHECK, is how a Philippine corporate client settles a hauling invoice.
   Folding it into BANK_TRANSFER means a check number in a field labelled "transaction reference",

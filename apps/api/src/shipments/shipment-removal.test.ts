@@ -423,3 +423,112 @@ describe('an administrator removing a trip that has run', () => {
     expect(await prisma.commission.count({ where: { shipmentId: shipment.id } })).toBe(1);
   });
 });
+
+/**
+ * Cancelling: the third way a trip leaves the workflow, and the one that keeps
+ * it on the record. Here rather than in a file of its own because its bound is
+ * the dispatcher's removal probes, and the two should be read side by side.
+ */
+describe('cancelling a trip', () => {
+  async function cancel(shipmentId: string) {
+    return withActor({ userId: adminId }, () =>
+      shipments.transition(shipmentId, { to: ShipmentStatus.CANCELLED, occurredAt: null }),
+    );
+  }
+
+  it('keeps a cancelled draft on the record, stamped, and bills nothing for it', async () => {
+    if (!available) return;
+
+    const shipment = await book();
+
+    const cancelled = await cancel(shipment.id);
+
+    expect(cancelled.status).toBe(ShipmentStatus.CANCELLED);
+    expect(cancelled.cancelledAt).not.toBeNull();
+
+    // Still listed — the difference from removal — and owing nothing, so the
+    // receivables column cannot chase the client for a trip that never ran.
+    const page = await shipments.list({
+      page: 1,
+      pageSize: 25,
+      search: shipment.shipmentNumber,
+      sort: 'date',
+      direction: 'desc',
+    });
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]?.amountDue).toBe('0.00');
+    expect(page.items[0]?.balance).toBe('0.00');
+  });
+
+  it('cancels a dispatched trip and takes its empty cash account with it', async () => {
+    if (!available) return;
+
+    const shipment = await book();
+
+    await withActor({ userId: adminId }, async () => {
+      await prisma.staff.create({
+        data: {
+          id: id('helper'),
+          firstName: 'Cancel',
+          lastName: 'Helper',
+          eligibleRoles: [CrewRole.HELPER],
+        },
+      });
+
+      await shipments.assignCrew(shipment.id, { driverId: null, helperId: id('helper') });
+    });
+    await dispatchIt(shipment.id);
+
+    expect(await prisma.liquidation.count({ where: { shipmentId: shipment.id } })).toBe(1);
+
+    await cancel(shipment.id);
+
+    expect(await prisma.liquidation.count({ where: { shipmentId: shipment.id } })).toBe(0);
+  });
+
+  it('refuses a trip that is already on the road', async () => {
+    if (!available) return;
+
+    const shipment = await book();
+    await withActor({ userId: adminId }, async () => {
+      await prisma.shipment.update({
+        where: { id: shipment.id },
+        data: { status: ShipmentStatus.IN_TRANSIT },
+      });
+    });
+
+    await expect(cancel(shipment.id)).rejects.toThrow(/can only move to: Delivered/);
+  });
+
+  it('refuses a trip with money recorded against it, and names it', async () => {
+    if (!available) return;
+
+    const shipment = await book();
+    await chargeIt(shipment.id, 'Detention');
+
+    await expect(cancel(shipment.id)).rejects.toThrow(/1 additional charge\(s\)/);
+
+    const row = await prisma.shipment.findFirst({ where: { id: shipment.id } });
+    expect(row?.status).toBe(ShipmentStatus.DRAFT);
+    expect(row?.cancelledAt).toBeNull();
+  });
+
+  it('is final: nothing moves it and nothing is recorded against it afterwards', async () => {
+    if (!available) return;
+
+    const shipment = await book();
+    await cancel(shipment.id);
+
+    await expect(
+      withActor({ userId: adminId }, () =>
+        shipments.transition(shipment.id, { to: ShipmentStatus.DISPATCHED, occurredAt: null }),
+      ),
+    ).rejects.toThrow(/was cancelled/);
+
+    await expect(shipments.assertChargesEditable(shipment.id)).rejects.toThrow(/cancelled/);
+
+    await expect(
+      withActor({ userId: adminId }, () => shipments.update(shipment.id, { origin: 'Cavite' })),
+    ).rejects.toThrow(/cancelled/);
+  });
+});

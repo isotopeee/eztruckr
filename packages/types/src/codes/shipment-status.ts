@@ -27,6 +27,7 @@ export const ShipmentStatus = {
   IN_TRANSIT: 3,
   DELIVERED: 4,
   COMPLETED: 7,
+  CANCELLED: 8,
 } as const;
 
 export type ShipmentStatus = (typeof ShipmentStatus)[keyof typeof ShipmentStatus];
@@ -43,12 +44,17 @@ export const SHIPMENT_STATUS_LABELS: Readonly<Record<ShipmentStatus, string>> = 
   [ShipmentStatus.IN_TRANSIT]: 'In transit',
   [ShipmentStatus.DELIVERED]: 'Delivered',
   [ShipmentStatus.COMPLETED]: 'Completed',
+  [ShipmentStatus.CANCELLED]: 'Cancelled',
 };
 
 /**
  * Explicit progression, because order must never be inferred from the numeric
  * value. Appending a future status in the middle of the workflow would give it
  * a high code while belonging early in this list.
+ *
+ * CANCELLED IS DELIBERATELY ABSENT: it is a way out of the workflow rather than
+ * a step along it, so it has no rank (-1) and `shipmentStatusAtLeast` is false
+ * for it against every reference.
  */
 export const SHIPMENT_STATUS_SEQUENCE: readonly ShipmentStatus[] = [
   ShipmentStatus.DRAFT,
@@ -82,18 +88,46 @@ export function shipmentStatusAtLeast(
  * computed (`ShipmentsService.assertReadyToComplete`). Those are facts about rows,
  * so they are checked there rather than encoded as statuses here.
  *
+ * DRAFT -> CANCELLED and DISPATCHED -> CANCELLED are the way out: a booking
+ * the client called off, kept on the record rather than removed. Guarded by
+ * the rows like completion is — `ShipmentsService.assertReadyToCancel` refuses
+ * a trip with any money recorded against it — and terminal like COMPLETED.
+ *
  * The workflow only moves forward. Nothing here reopens a shipment, because
  * the money downstream — frozen rates, computed commissions, payout lines —
  * has no defined behaviour on the way back, and inventing one silently would
  * be worse than refusing.
  */
 const ALLOWED_MANUAL_TRANSITIONS: Readonly<Record<ShipmentStatus, readonly ShipmentStatus[]>> = {
-  [ShipmentStatus.DRAFT]: [ShipmentStatus.DISPATCHED],
-  [ShipmentStatus.DISPATCHED]: [ShipmentStatus.IN_TRANSIT],
+  [ShipmentStatus.DRAFT]: [ShipmentStatus.DISPATCHED, ShipmentStatus.CANCELLED],
+  [ShipmentStatus.DISPATCHED]: [ShipmentStatus.IN_TRANSIT, ShipmentStatus.CANCELLED],
   [ShipmentStatus.IN_TRANSIT]: [ShipmentStatus.DELIVERED],
   [ShipmentStatus.DELIVERED]: [ShipmentStatus.COMPLETED],
   [ShipmentStatus.COMPLETED]: [],
+  [ShipmentStatus.CANCELLED]: [],
 };
+
+/**
+ * Statuses at which the trip's record has stopped for good: COMPLETED, where it
+ * ran and was settled, and CANCELLED, where it was called off. Every "closed to
+ * writes" rule below is bounded here, so the two terminal states cannot drift
+ * apart on what they freeze.
+ */
+export function isShipmentFinal(status: ShipmentStatus): boolean {
+  return status === ShipmentStatus.COMPLETED || status === ShipmentStatus.CANCELLED;
+}
+
+/**
+ * Statuses from which a trip may be cancelled: before it is on the road. Once
+ * IN_TRANSIT it has really run, and a trip that ran is settled or, failing
+ * that, removed by an administrator — not cancelled.
+ *
+ * NOT THE WHOLE RULE: a cancellable trip with money recorded against it is
+ * still refused, by `ShipmentsService.assertReadyToCancel`.
+ */
+export function isShipmentCancellable(status: ShipmentStatus): boolean {
+  return isAllowedManualTransition(status, ShipmentStatus.CANCELLED);
+}
 
 export function allowedManualTransitions(from: ShipmentStatus): readonly ShipmentStatus[] {
   return ALLOWED_MANUAL_TRANSITIONS[from];
@@ -143,7 +177,7 @@ export function isRateChainEditable(status: ShipmentStatus): boolean {
  * `CAN_EDIT_RATE_CHAIN`.
  */
 export function isRateChainCorrectable(status: ShipmentStatus): boolean {
-  return status !== ShipmentStatus.COMPLETED;
+  return !isShipmentFinal(status);
 }
 
 /**
@@ -173,7 +207,7 @@ export function isRateChainCorrectable(status: ShipmentStatus): boolean {
  * fact about the payout that no status can express.
  */
 export function areBookingDetailsCorrectable(status: ShipmentStatus): boolean {
-  return status !== ShipmentStatus.COMPLETED;
+  return !isShipmentFinal(status);
 }
 
 /**
@@ -199,7 +233,7 @@ export function areBookingDetailsCorrectable(status: ShipmentStatus): boolean {
  * service.
  */
 export function areChargesEditable(status: ShipmentStatus): boolean {
-  return status !== ShipmentStatus.COMPLETED;
+  return !isShipmentFinal(status);
 }
 
 /**

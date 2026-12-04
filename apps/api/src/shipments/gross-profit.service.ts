@@ -3,12 +3,14 @@ import {
   isGrossProfitProvisional,
   LiquidationStatus,
   money,
+  ShipmentStatus,
   sum,
   toDecimalString,
   type GrossProfit,
 } from '@eztruckr/types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  billedGrossRate,
   COUNTED_CHARGE,
   revenueAsStrings,
   revenueOf,
@@ -82,8 +84,9 @@ export class GrossProfitService {
       ]);
 
     return grossProfitOf(shipmentId, {
-      grossRate: shipment.grossRate,
-      tpcAmount: shipment.tpcAmount,
+      // A cancelled trip earned nothing, and so owes its broker nothing either.
+      grossRate: billedGrossRate(shipment),
+      tpcAmount: shipment.status === ShipmentStatus.CANCELLED ? '0' : shipment.tpcAmount,
       billable,
       additional,
       companyPaid,

@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@eztruckr/db';
 import {
-  ShipmentStatus,
+  isShipmentFinal,
+  SHIPMENT_STATUS_LABELS,
   type CompanyPaidExpense,
   type CreateCompanyPaidExpenseInput,
   type UpdateCompanyPaidExpenseInput,
@@ -150,9 +151,11 @@ export class CompanyPaidExpensesService {
   private async assertEditable(shipmentId: string): Promise<void> {
     const shipment = await this.shipments.load(shipmentId);
 
-    if (this.shipments.statusOf(shipment) === ShipmentStatus.COMPLETED) {
+    const status = this.shipments.statusOf(shipment);
+
+    if (isShipmentFinal(status)) {
       throw new ConflictException(
-        `Shipment ${shipment.shipmentNumber} is completed; its costs are now part of the record.`,
+        `Shipment ${shipment.shipmentNumber} is ${SHIPMENT_STATUS_LABELS[status].toLowerCase()}; its costs are now part of the record.`,
       );
     }
   }

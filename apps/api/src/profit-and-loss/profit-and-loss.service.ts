@@ -245,10 +245,13 @@ export class ProfitAndLossService {
    * `dispatchedAt` is null on a trip booked before the feature existed and on
    * any imported history, and filtering on it would silently drop them from
    * every period they belong to. The status is the fact being asked about.
+   *
+   * CANCELLED TRIPS ARE REFUSED THE SAME WAY: a called-off trip ran no freight,
+   * and counting its gross rate would book revenue nobody will ever invoice.
    */
   private tripFilter(query: ProfitAndLossQuery): Prisma.ShipmentWhereInput {
     return {
-      status: { not: ShipmentStatus.DRAFT },
+      status: { notIn: [ShipmentStatus.DRAFT, ShipmentStatus.CANCELLED] },
       ...(query.from || query.to
         ? {
             shipmentDate: {

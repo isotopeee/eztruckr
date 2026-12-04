@@ -492,6 +492,9 @@ export const ROLES_BY_TRANSITION: Readonly<Record<number, readonly UserRole[]>> 
   [ShipmentStatus.DELIVERED]: CAN_WRITE_SHIPMENTS,
   // Closing asserts the money is settled, which is accounting's call.
   [ShipmentStatus.COMPLETED]: CAN_WRITE_SHIPMENT_MONEY,
+  // Calling off a booking is dispatch's decision, like booking it was. The
+  // service refuses it once anything is recorded against the trip.
+  [ShipmentStatus.CANCELLED]: CAN_WRITE_SHIPMENTS,
 };
 
 export const CAN_TRANSITION_SHIPMENTS = [

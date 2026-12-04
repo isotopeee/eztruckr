@@ -5,8 +5,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CrewRole,
   SHIPMENT_STATUS_LABELS,
+  ShipmentStatus as ShipmentStatusCode,
   UserRole,
   allowedManualTransitions,
+  isShipmentCancellable,
   type Staff,
   type Page,
   type Shipment,
@@ -18,6 +20,14 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -49,6 +59,7 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
   const [driverId, setDriverId] = useState(shipment.driverId ?? UNASSIGNED);
   const [helperId, setHelperId] = useState(shipment.helperId ?? UNASSIGNED);
   const [truckId, setTruckId] = useState(shipment.truckId ?? UNASSIGNED);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   /**
    * Mirrors `CAN_WRITE_SHIPMENTS` and `ROLES_BY_TRANSITION` on the API, which
@@ -140,7 +151,13 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
   const members = crew.data?.items ?? [];
   const drivers = members.filter((member) => member.eligibleRoles.includes(CrewRole.DRIVER));
   const helpers = members.filter((member) => member.eligibleRoles.includes(CrewRole.HELPER));
-  const transitions = allowedManualTransitions(shipment.status);
+  // CANCELLED is offered on its own, behind a question, rather than as one more
+  // "Mark …" button beside the forward steps: it is the way out of the
+  // workflow, and a mis-click on it is final.
+  const transitions = allowedManualTransitions(shipment.status).filter(
+    (to) => to !== ShipmentStatusCode.CANCELLED,
+  );
+  const mayCancel = canDispatch && isShipmentCancellable(shipment.status);
 
   const mayDrive = (to: ShipmentStatus) => (to === 7 ? canComplete : canDispatch);
 
@@ -243,6 +260,12 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
                 <dd>{formatDateTime(shipment.closedAt)}</dd>
               </>
             ) : null}
+            {shipment.cancelledAt ? (
+              <>
+                <dt>Cancelled</dt>
+                <dd>{formatDateTime(shipment.cancelledAt)}</dd>
+              </>
+            ) : null}
           </dl>
 
           {transitions.length === 0 ? (
@@ -268,7 +291,57 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
               Completing needs every liquidation approved and commissions computed.
             </p>
           ) : null}
+
+          {mayCancel ? (
+            <div className="space-y-1 pt-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive"
+                disabled={move.isPending}
+                onClick={() => setConfirmingCancel(true)}
+              >
+                Cancel shipment
+              </Button>
+              <p className="text-muted-foreground text-xs">
+                For a trip called off before it is on the road. Refused while any charge, payment,
+                cash release or request is recorded against it.
+              </p>
+            </div>
+          ) : null}
         </div>
+
+        <Dialog
+          open={confirmingCancel}
+          onOpenChange={(next) => !next && setConfirmingCancel(false)}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Cancel shipment {shipment.shipmentNumber}?</DialogTitle>
+              <DialogDescription>
+                The trip stays on record as cancelled, but it bills nothing, leaves the P&amp;L and
+                can no longer be edited, dispatched or given cash. Its empty cash accounts are
+                removed. A cancellation is final — if the trip comes back, book a new one.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setConfirmingCancel(false)}>
+                Keep shipment
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={move.isPending}
+                onClick={() => {
+                  setConfirmingCancel(false);
+                  move.mutate(ShipmentStatusCode.CANCELLED);
+                }}
+              >
+                {move.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Cancel shipment
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </CardContent>
     </Card>
   );

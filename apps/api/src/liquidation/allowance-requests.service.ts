@@ -11,7 +11,9 @@ import {
   isAllowanceRequestStatus,
   liquidationAccountLabel,
   LiquidationStatus,
-  ShipmentStatus,
+  isShipmentFinal,
+  isShipmentStatus,
+  SHIPMENT_STATUS_LABELS,
   type AllowanceRequest,
   type AllowanceRequestListQuery,
   type ApproveAllowanceRequestInput,
@@ -357,9 +359,9 @@ export class AllowanceRequestsService {
   private async assertShipmentOpen(shipmentId: string): Promise<void> {
     const shipment = await this.loadShipment(shipmentId);
 
-    if (shipment.status === ShipmentStatus.COMPLETED) {
+    if (isShipmentStatus(shipment.status) && isShipmentFinal(shipment.status)) {
       throw new ConflictException(
-        `Shipment ${shipment.shipmentNumber} is completed; no further cash can be requested against it.`,
+        `Shipment ${shipment.shipmentNumber} is ${SHIPMENT_STATUS_LABELS[shipment.status].toLowerCase()}; no further cash can be requested against it.`,
       );
     }
   }

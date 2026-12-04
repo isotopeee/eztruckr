@@ -223,7 +223,7 @@ export class LiquidationService {
               ],
             }
           : {}),
-        shipment: { status: { not: ShipmentStatus.DRAFT } },
+        shipment: { status: { notIn: [ShipmentStatus.DRAFT, ShipmentStatus.CANCELLED] } },
       },
       include: LIQUIDATION_INCLUDE,
       orderBy: { updatedAt: 'desc' },
@@ -253,6 +253,18 @@ export class LiquidationService {
    * an index name.
    */
   async createForShipment(shipmentId: string, input: CreateLiquidationInput): Promise<Liquidation> {
+    // A cancelled trip hands out no cash, so it has nothing to account for.
+    const shipment = await this.prisma.client.shipment.findFirst({
+      where: { id: shipmentId },
+      select: { status: true, shipmentNumber: true },
+    });
+
+    if (shipment?.status === ShipmentStatus.CANCELLED) {
+      throw new ConflictException(
+        `Shipment ${shipment.shipmentNumber} was cancelled; no liquidation can be opened on it.`,
+      );
+    }
+
     await this.assertMayBeCustodian(shipmentId, input.custodianId);
 
     for (let attempt = 1; ; attempt += 1) {

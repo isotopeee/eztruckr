@@ -946,8 +946,9 @@ model Shipment {
   shipmentNumber String
 
   /// Code set: ShipmentStatus (1 DRAFT, 2 DISPATCHED, 3 IN_TRANSIT,
-  /// 4 DELIVERED, 7 COMPLETED). Order comes from the declared sequence in
-  /// @eztruckr/types, never from the numeric value.
+  /// 4 DELIVERED, 7 COMPLETED, 8 CANCELLED). Order comes from the declared
+  /// sequence in @eztruckr/types, never from the numeric value. CANCELLED is
+  /// outside that sequence: a way out of the workflow, not a step along it.
   ///
   /// 5 and 6 (PENDING_LIQUIDATION, LIQUIDATED) are retired and never reused:
   /// where a delivered trip's paperwork stands is read from its liquidation
@@ -1001,6 +1002,8 @@ model Shipment {
   dispatchedAt DateTime? @db.Timestamptz(6)
   deliveredAt  DateTime? @db.Timestamptz(6)
   closedAt     DateTime? @db.Timestamptz(6)
+  /// Stamped when the trip is called off (status CANCELLED), and never otherwise.
+  cancelledAt  DateTime? @db.Timestamptz(6)
 
   // --- rate chain: gross - tpc = net ------------------------------------
   grossRate      Decimal  @db.Decimal(15, 4)

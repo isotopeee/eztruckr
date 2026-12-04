@@ -372,7 +372,11 @@ export default function Page() {
                     <TableCell>
                       <Badge
                         variant={
-                          shipment.status === ShipmentStatus.DELIVERED ? 'default' : 'secondary'
+                          shipment.status === ShipmentStatus.DELIVERED
+                            ? 'default'
+                            : shipment.status === ShipmentStatus.CANCELLED
+                              ? 'outline'
+                              : 'secondary'
                         }
                       >
                         {SHIPMENT_STATUS_LABELS[shipment.status]}

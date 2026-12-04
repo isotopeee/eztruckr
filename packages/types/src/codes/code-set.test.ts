@@ -57,6 +57,7 @@ describe('code sets are permanent', () => {
       IN_TRANSIT: 3,
       DELIVERED: 4,
       COMPLETED: 7,
+      CANCELLED: 8,
     });
   });
 
@@ -218,7 +219,8 @@ describe('code guards', () => {
     expect(isShipmentStatus(0)).toBe(false);
     // One past the highest allocated code, so this moves whenever one is
     // appended — which is the point of asserting it at all.
-    expect(isShipmentStatus(8)).toBe(false);
+    expect(isShipmentStatus(ShipmentStatus.CANCELLED)).toBe(true);
+    expect(isShipmentStatus(9)).toBe(false);
     expect(isShipmentStatus(2.5)).toBe(false);
     expect(isShipmentStatus('2')).toBe(false);
     expect(isShipmentStatus(null)).toBe(false);
@@ -231,6 +233,8 @@ describe('order-dependent logic', () => {
     expect(shipmentStatusAtLeast(ShipmentStatus.COMPLETED, ShipmentStatus.DELIVERED)).toBe(true);
     expect(shipmentStatusAtLeast(ShipmentStatus.IN_TRANSIT, ShipmentStatus.DELIVERED)).toBe(false);
     expect(shipmentStatusAtLeast(ShipmentStatus.DELIVERED, ShipmentStatus.DELIVERED)).toBe(true);
+    // Outside the sequence: a cancelled trip is not "at least" anything.
+    expect(shipmentStatusAtLeast(ShipmentStatus.CANCELLED, ShipmentStatus.DRAFT)).toBe(false);
   });
 
   it('keeps the retired liquidation codes out of the set', () => {

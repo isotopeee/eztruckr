@@ -9,7 +9,9 @@ import {
   isDisbursementMode,
   liquidationAccountLabel,
   LiquidationStatus,
-  ShipmentStatus,
+  isShipmentFinal,
+  isShipmentStatus,
+  SHIPMENT_STATUS_LABELS,
   sum,
   toDecimalString,
   type Allowance,
@@ -274,15 +276,19 @@ export class AllowancesService {
       }),
     ]);
 
-    return openAccounts > 0 && shipment?.status !== ShipmentStatus.COMPLETED;
+    return (
+      openAccounts > 0 &&
+      shipment !== null &&
+      !(isShipmentStatus(shipment.status) && isShipmentFinal(shipment.status))
+    );
   }
 
   private async assertShipmentOpen(shipmentId: string): Promise<void> {
     const shipment = await this.loadShipment(shipmentId);
 
-    if (shipment.status === ShipmentStatus.COMPLETED) {
+    if (isShipmentStatus(shipment.status) && isShipmentFinal(shipment.status)) {
       throw new ConflictException(
-        `Shipment ${shipment.shipmentNumber} is completed; no further cash can be released against it.`,
+        `Shipment ${shipment.shipmentNumber} is ${SHIPMENT_STATUS_LABELS[shipment.status].toLowerCase()}; no further cash can be released against it.`,
       );
     }
   }

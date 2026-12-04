@@ -32,7 +32,7 @@ import {
 import { auditFields, dateToIso } from '../master-data/serialize';
 import { PrismaService } from '../prisma/prisma.service';
 import { collectedAmount } from './receivables';
-import { revenueAsStrings, shipmentRevenue } from './shipment-revenue';
+import { billedGrossRate, revenueAsStrings, shipmentRevenue } from './shipment-revenue';
 import { ShipmentsService } from './shipments.service';
 
 /**
@@ -108,7 +108,7 @@ export class ClientPaymentsService {
         // payments recorded under one date keep the order they were entered.
         orderBy: [{ receivedAt: 'asc' }, { createdAt: 'asc' }],
       }),
-      shipmentRevenue(this.prisma, shipmentId, shipment.grossRate),
+      shipmentRevenue(this.prisma, shipmentId, billedGrossRate(shipment)),
     ]);
 
     // One check legitimately settles two trips and carries one number on both,

@@ -20,6 +20,7 @@ import {
   isPaymentVerificationStatus,
   isRateChainCorrectable,
   isRateChainEditable,
+  isShipmentFinal,
   isShipmentRemovableByDispatch,
   isShipmentStatus,
   isShipmentDirection,
@@ -69,7 +70,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { collectReferences, type ReferenceProbe } from '../master-data/removal';
 import { auditFields, dateToIso, decimalToString } from '../master-data/serialize';
 import { receivablesOf, type Receivable } from './receivables';
-import { CHARGE_MAY_HAVE_MOVED_BASE, COUNTED_CHARGE } from './shipment-revenue';
+import { billedGrossRate, CHARGE_MAY_HAVE_MOVED_BASE, COUNTED_CHARGE } from './shipment-revenue';
 
 /**
  * Shipments: the rate chain, the crew, and the status lifecycle.
@@ -298,7 +299,9 @@ export class ShipmentsService {
       }),
     ]);
 
-    return receivablesOf(rows, billable, additional, payments);
+    const billed = rows.map((row) => ({ id: row.id, grossRate: billedGrossRate(row) }));
+
+    return receivablesOf(billed, billable, additional, payments);
   }
 
   /**
@@ -714,9 +717,9 @@ export class ShipmentsService {
     const current = await this.load(id);
     const status = this.statusOf(current);
 
-    // COMPLETED, the bound every other correction to a trip shares. Money that
-    // has already moved is guarded separately, just below.
-    if (status === ShipmentStatus.COMPLETED) {
+    // COMPLETED or CANCELLED, the bound every other correction to a trip
+    // shares. Money that has already moved is guarded separately, just below.
+    if (isShipmentFinal(status)) {
       throw new ConflictException(
         `Shipment ${current.shipmentNumber} is ${SHIPMENT_STATUS_LABELS[status].toLowerCase()}; its crew can no longer be changed.`,
       );
@@ -774,9 +777,9 @@ export class ShipmentsService {
     const current = await this.load(id);
     const status = this.statusOf(current);
 
-    if (status === ShipmentStatus.COMPLETED) {
+    if (isShipmentFinal(status)) {
       throw new ConflictException(
-        `Shipment ${current.shipmentNumber} is completed; the truck on it is now part of the record.`,
+        `Shipment ${current.shipmentNumber} is ${SHIPMENT_STATUS_LABELS[status].toLowerCase()}; the truck on it is now part of the record.`,
       );
     }
 
@@ -839,8 +842,29 @@ export class ShipmentsService {
       data.closedAt = occurredAt;
     }
 
+    if (input.to === ShipmentStatus.CANCELLED) {
+      await this.assertReadyToCancel(current);
+      data.cancelledAt = occurredAt;
+    }
+
     const row = await this.prisma.client.$transaction(async (tx) => {
       const updated = await tx.shipment.update({ where: { id }, data, include: SHIPMENT_INCLUDE });
+
+      // The empty cash account a helper's assignment opens is the one row a
+      // cancellable trip may still carry — `assertReadyToCancel` has refused
+      // everything else. Left live it would sit in accounting's queue for ever,
+      // on a trip that will never hand out cash, so it goes with the trip's
+      // cancellation the same way it goes with a draft's removal.
+      if (input.to === ShipmentStatus.CANCELLED) {
+        const accounts = await tx.liquidation.findMany({
+          where: { shipmentId: id },
+          select: { id: true },
+        });
+        const liquidationId = { in: accounts.map((account) => account.id) };
+
+        await tx.liquidationHistory.softDelete({ liquidationId });
+        await tx.liquidation.softDelete({ shipmentId: id });
+      }
 
       // THE LAST RESORT, and on most trips it does nothing. A trip reaching
       // delivery has usually been given accounts already — named to the helper
@@ -910,6 +934,14 @@ export class ShipmentsService {
     if (current.thirdPartyId === null || money(current.tpcAmount).intValue === 0) {
       throw new ConflictException(
         `Shipment ${current.shipmentNumber} has no third-party commission to mark as paid.`,
+      );
+    }
+
+    // A cancelled trip earned no cut. (Unmarking stays open: it is how a cut
+    // recorded by mistake is cleared, and cancelling refuses a paid one anyway.)
+    if (this.statusOf(current) === ShipmentStatus.CANCELLED) {
+      throw new ConflictException(
+        `Shipment ${current.shipmentNumber} was cancelled, so there is no third-party commission to pay on it.`,
       );
     }
 
@@ -1425,6 +1457,10 @@ export class ShipmentsService {
       return `Shipment ${shipmentNumber} is completed. The workflow does not run backwards, because the frozen rates and computed commissions behind it have no defined behaviour in reverse.`;
     }
 
+    if (from === ShipmentStatus.CANCELLED) {
+      return `Shipment ${shipmentNumber} was cancelled. A cancellation is final — book a new shipment if the trip is back on.`;
+    }
+
     return `Shipment ${shipmentNumber} cannot be moved from ${SHIPMENT_STATUS_LABELS[from].toLowerCase()}.`;
   }
 
@@ -1442,6 +1478,40 @@ export class ShipmentsService {
     if (!shipment.truckId) {
       throw new ConflictException(
         `Shipment ${shipment.shipmentNumber} has no truck assigned and cannot be dispatched.`,
+      );
+    }
+  }
+
+  /**
+   * A trip may be cancelled only while nothing has been recorded against it.
+   *
+   * THE SAME PROBES AS DISPATCH'S REMOVAL, and for the same reason: a charge, a
+   * client payment, released cash, an open ask or a pay adjustment each means
+   * something on its own, and a cancelled trip has no defined place for any of
+   * them — no P&L period counts it, no liquidation closes it. So the refusal
+   * names what is in the way and somebody clears it first, deliberately, rather
+   * than the cancellation sweeping it out of sight.
+   *
+   * The broker's cut is the one payment that lives on the shipment row rather
+   * than in a table of its own, so it is asked about here directly.
+   *
+   * Commissions, settlements and crew deductions are not probed: none can exist
+   * before DELIVERED, and `isShipmentCancellable` stops at DISPATCHED.
+   */
+  private async assertReadyToCancel(shipment: ShipmentRow): Promise<void> {
+    const references = await collectReferences(this.removalProbes(shipment.id));
+
+    if (shipment.tpcPaidAt !== null) {
+      references.push({ entity: 'third-party commission payment', count: 1 });
+    }
+
+    if (references.length > 0) {
+      const found = references
+        .map((reference) => `${reference.count} ${reference.entity}`)
+        .join(', ');
+
+      throw new ConflictException(
+        `Shipment ${shipment.shipmentNumber} has ${found} recorded against it. Remove or settle those before cancelling the trip — a cancelled trip can no longer account for them.`,
       );
     }
   }
@@ -1760,6 +1830,7 @@ export function toShipment(row: ShipmentRow): Shipment {
     dispatchedAt: dateToIso(row.dispatchedAt),
     deliveredAt: dateToIso(row.deliveredAt),
     closedAt: dateToIso(row.closedAt),
+    cancelledAt: dateToIso(row.cancelledAt),
 
     grossRate: row.grossRate.toString(),
     tpcAmount: row.tpcAmount.toString(),
