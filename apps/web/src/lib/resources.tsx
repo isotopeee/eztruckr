@@ -8,6 +8,8 @@ import {
   STAFF_ROLE_CODES,
   STAFF_ROLE_LABELS,
   UserRole,
+  YARD_TYPE_CODES,
+  YARD_TYPE_LABELS,
   type Client,
   type CommissionRule,
   type ExpenseCategory,
@@ -16,13 +18,14 @@ import {
   type Staff,
   type ThirdParty,
   type Truck,
+  type Yard,
 } from '@eztruckr/types';
 import type { ResourceSpec } from '@/lib/resource-spec';
 import { formatDate } from '@/lib/format';
 import { PAGE_ROLES } from '@/lib/nav';
 
 /**
- * The eight master data screens, as data.
+ * The master data screens, as data.
  *
  * Every label for an enumerated value is imported from `@eztruckr/types`, not
  * written here — the code sets own their labels, and a second copy in the UI
@@ -38,6 +41,8 @@ import { PAGE_ROLES } from '@/lib/nav';
  */
 const WRITE_OPERATIONAL = [UserRole.ADMINISTRATOR, UserRole.DISPATCH_MANAGER] as const;
 const WRITE_ROUTES = WRITE_OPERATIONAL;
+/** `CAN_WRITE_YARDS` on the API: dispatch keeps them, like routes. */
+const WRITE_YARDS = WRITE_OPERATIONAL;
 const WRITE_STAFF = [UserRole.ADMINISTRATOR] as const;
 const WRITE_FINANCIAL = [UserRole.ADMINISTRATOR, UserRole.ACCOUNTING] as const;
 
@@ -608,4 +613,48 @@ export const commissionRuleResource: ResourceSpec<CommissionRule> = {
     effectiveTo: dateInput(row.effectiveTo),
     isActive: row.isActive,
   }),
+};
+
+export const yardResource: ResourceSpec<Yard> = {
+  key: 'yards',
+  apiPath: '/yards',
+  title: 'Yards',
+  singular: 'Yard',
+  description:
+    'Where containers are held or returned. The type decides which shipment step may name a yard: a holding yard parks an empty after delivery, a return yard takes it back and issues the EIR.',
+  pageRoles: PAGE_ROLES.yards,
+  writeRoles: WRITE_YARDS,
+  columns: [
+    {
+      key: 'name',
+      label: 'Name',
+      render: (row) => <span className="font-medium">{row.name}</span>,
+    },
+    { key: 'yardType', label: 'Type', render: (row) => YARD_TYPE_LABELS[row.yardType] },
+    { key: 'address', label: 'Address', render: (row) => text(row.address) },
+    { key: 'remarks', label: 'Remarks', render: (row) => text(row.remarks) },
+  ],
+  fields: [
+    {
+      name: 'yardType',
+      label: 'Type',
+      type: 'select',
+      required: true,
+      options: YARD_TYPE_CODES.map((code) => ({ value: code, label: YARD_TYPE_LABELS[code] })),
+      help: 'One type per yard. A depot that both holds and takes back empties is added once per type. Fixed once a shipment names the yard.',
+    },
+    { name: 'name', label: 'Name', type: 'text', required: true },
+    { name: 'address', label: 'Address', type: 'text' },
+    { name: 'remarks', label: 'Remarks', type: 'text' },
+    { name: 'isActive', label: 'Offered for new shipments', type: 'boolean' },
+  ],
+  toFormValues: (row) => ({
+    yardType: row.yardType,
+    name: row.name,
+    address: row.address,
+    remarks: row.remarks,
+    isActive: row.isActive,
+  }),
+  removalNote:
+    'A yard named on any shipment is deactivated rather than deleted, so that trip keeps reading correctly.',
 };

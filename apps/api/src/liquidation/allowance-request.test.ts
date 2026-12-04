@@ -24,6 +24,7 @@ import { LiquidationService } from './liquidation.service';
 import { ReceiptsService } from './receipts.service';
 import { ShipmentsService } from '../shipments/shipments.service';
 import { ensurePendingLiquidation } from './pending-liquidation';
+import { emptyReturnedFields } from '../shipments/empty-return.fixture';
 
 /**
  * What the ask-and-approve path has to be true about, against a real database.
@@ -94,6 +95,7 @@ const CLEANUP_STATEMENTS = [
   `DELETE FROM "allowance" WHERE "shipmentId"::text LIKE '${PREFIX}%'`,
   `DELETE FROM "receipt" WHERE id::text LIKE '${PREFIX}%'`,
   `DELETE FROM "shipment" WHERE id::text LIKE '${PREFIX}%'`,
+  `DELETE FROM "yard" WHERE id::text LIKE '${PREFIX}%'`,
   `DELETE FROM "staff" WHERE id::text LIKE '${PREFIX}%'`,
   `DELETE FROM "client" WHERE id::text LIKE '${PREFIX}%'`,
 ];
@@ -662,7 +664,11 @@ describe('an undecided ask keeps its trip and its account reachable', () => {
     await withActor({ userId: adminId }, async () => {
       await prisma.shipment.update({
         where: { id: shipmentId },
-        data: { status: ShipmentStatus.DELIVERED, commissionsComputedAt: new Date() },
+        // EMPTY_RETURNED: the one status completion is reachable from.
+        data: {
+          ...(await emptyReturnedFields(prisma, id, 'close')),
+          commissionsComputedAt: new Date(),
+        },
       });
     });
 

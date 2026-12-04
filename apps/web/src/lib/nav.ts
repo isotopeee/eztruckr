@@ -64,6 +64,7 @@ export const PAGE_ROLES = {
   thirdParties: [...OFFICE_BEYOND_DISPATCH, ...KEEPS_DIRECTORIES],
   payees: [...OFFICE_BEYOND_DISPATCH, ...KEEPS_DIRECTORIES],
   routes: [...OFFICE_BEYOND_DISPATCH, ...KEEPS_DIRECTORIES],
+  yards: [...OFFICE_BEYOND_DISPATCH, ...KEEPS_DIRECTORIES],
   expenseCategories: OFFICE_BEYOND_DISPATCH,
   commissionRules: OFFICE_BEYOND_DISPATCH,
   // NOT a master data screen — a ledger. It is in this map anyway because the
@@ -119,6 +120,7 @@ export const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
       // Finance because a payee is picked while typing a liquidation.
       { href: '/payees', label: 'Payees', roles: PAGE_ROLES.payees },
       { href: '/routes', label: 'Routes', roles: PAGE_ROLES.routes },
+      { href: '/yards', label: 'Yards', roles: PAGE_ROLES.yards },
     ],
   },
   {

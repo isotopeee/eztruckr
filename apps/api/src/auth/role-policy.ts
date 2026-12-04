@@ -66,6 +66,13 @@ export const CAN_WRITE_OPERATIONAL_MASTER_DATA = [
 export const CAN_WRITE_ROUTES = CAN_WRITE_OPERATIONAL_MASTER_DATA;
 
 /**
+ * The yard directory, every type: kept by dispatch like routes,
+ * because the person recording where the empty went is the one who learns a
+ * yard is new. An alias for the same reason as `CAN_WRITE_ROUTES`.
+ */
+export const CAN_WRITE_YARDS = CAN_WRITE_OPERATIONAL_MASTER_DATA;
+
+/**
  * The staff directory: the administrator alone.
  *
  * NARROWER THAN EVERYTHING ELSE, because this table decides two things no
@@ -490,6 +497,9 @@ export const ROLES_BY_TRANSITION: Readonly<Record<number, readonly UserRole[]>> 
   [ShipmentStatus.DISPATCHED]: CAN_WRITE_SHIPMENTS,
   [ShipmentStatus.IN_TRANSIT]: CAN_WRITE_SHIPMENTS,
   [ShipmentStatus.DELIVERED]: CAN_WRITE_SHIPMENTS,
+  // Where the empty went is a dispatch fact, recorded by whoever ran the trip.
+  [ShipmentStatus.EMPTY_AT_HOLDING_YARD]: CAN_WRITE_SHIPMENTS,
+  [ShipmentStatus.EMPTY_RETURNED]: CAN_WRITE_SHIPMENTS,
   // Closing asserts the money is settled, which is accounting's call.
   [ShipmentStatus.COMPLETED]: CAN_WRITE_SHIPMENT_MONEY,
   // Calling off a booking is dispatch's decision, like booking it was. The

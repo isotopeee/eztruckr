@@ -11,7 +11,9 @@ import {
   PaymentVerificationStatus,
   PayoutRunStatus,
   SettlementStatus,
+  SHIPMENT_STATUS_SEQUENCE,
   ShipmentStatus,
+  YardType,
   StaffRole,
   UserRole,
 } from '@eztruckr/types';
@@ -53,6 +55,7 @@ const EXPECTED: ReadonlyArray<{ constraint: string; codes: readonly number[] }> 
   { constraint: 'commission_rule_role_is_a_crew_role', codes: Object.values(CrewRole) },
   { constraint: 'commission_rule_method_code_valid', codes: Object.values(CommissionMethod) },
   { constraint: 'shipment_status_code_valid', codes: Object.values(ShipmentStatus) },
+  { constraint: 'yard_type_code_valid', codes: Object.values(YardType) },
   { constraint: 'liquidation_status_code_valid', codes: Object.values(LiquidationStatus) },
   {
     constraint: 'liquidation_history_action_code_valid',
@@ -191,8 +194,46 @@ describe('database CHECK constraints match the TypeScript code sets', () => {
       'commission.appliedMethod',
       'payout_run.status',
       'payee.payeeType',
+      'yard.yardType',
     ]) {
       expect(documented.has(column), `${column} has no code-set comment`).toBe(true);
+    }
+  });
+});
+
+describe('shipment.statusRank follows the declared workflow', () => {
+  /**
+   * The list sorts Status by this generated column, because 9 and 10 were
+   * appended mid-workflow and the codes no longer ascend with it. The CASE
+   * lives in a migration and the sequence in TypeScript, so this is what keeps
+   * them one rule: append a status without extending the CASE and it lands at
+   * 99, beside CANCELLED, and fails here.
+   */
+  it('ranks every status by its position in SHIPMENT_STATUS_SEQUENCE', async () => {
+    if (!available) return;
+
+    const codes = Object.values(ShipmentStatus);
+
+    // Evaluate the column's own expression for each code, rather than
+    // re-stating it here.
+    const [definition] = (await prisma.$queryRawUnsafe(`
+      SELECT pg_get_expr(d.adbin, d.adrelid) AS expr
+        FROM pg_attrdef d
+        JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+       WHERE d.adrelid = 'shipment'::regclass AND a.attname = 'statusRank'
+    `)) as { expr: string }[];
+    const expr = definition?.expr ?? '';
+
+    expect(expr, 'shipment.statusRank is missing or no longer generated').not.toBe('');
+
+    for (const code of codes) {
+      const [row] = (await prisma.$queryRawUnsafe(
+        `SELECT (${expr.replace(/\bstatus\b/g, String(code))})::int AS rank`,
+      )) as { rank: number }[];
+      const rank = row?.rank;
+      const position = SHIPMENT_STATUS_SEQUENCE.indexOf(code);
+
+      expect(rank, `statusRank for code ${code}`).toBe(position === -1 ? 99 : position);
     }
   });
 });
@@ -222,13 +263,13 @@ describe('createdBy stays mandatory in the database', () => {
          AND conname LIKE '%_created_by_required'
     `;
 
-    // 32 business tables, minus user and user_profile. The most recent is
-    // operation_expense; before it, client_payment.
+    // 33 business tables, minus user and user_profile. The most recent is
+    // yard; before it, operation_expense.
     //
     // Bumping this number is the intended way to add a table — the assertion
     // exists so that forgetting the CHECK fails here rather than surfacing
     // years later as a row nobody can attribute.
-    expect(rows).toHaveLength(30);
+    expect(rows).toHaveLength(31);
     expect(rows.some((row) => row.conname.startsWith('user_'))).toBe(false);
   });
 });

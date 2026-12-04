@@ -279,6 +279,16 @@ deduction.
   listed, stamps `cancelledAt` (CHECK-paired to the status), soft-deletes its empty cash accounts,
   bills nothing (`billedGrossRate`) and is excluded from the P&L. `isShipmentFinal` is the one
   "closed to writes" bound COMPLETED and CANCELLED share. Final: a trip that comes back is rebooked.
+- **The empty container goes back before COMPLETED.** DELIVERED → EMPTY_AT_HOLDING_YARD (9,
+  optional) → EMPTY_RETURNED (10) → COMPLETED; DELIVERED → COMPLETED is gone. Both steps name a
+  yard from one `yard` table typed by `YardType` (1 EMPTY_HOLDING, 2 EMPTY_RETURN — append a code
+  for a new kind). The service checks a step names the right type, since no FK can see it; one type
+  per row, name unique per type, and a yard a trip names can no longer be re-typed; the return also requires the EIR, a `receipt` referenced by
+  `shipment.eirReceiptId` (RESTRICT, counted by the orphan sweep, readable by the trip's crew).
+  CHECKs require the facts AT their status and permit them after; COMPLETED trips from before carry
+  none. 9 and 10 broke "codes ascend with the workflow", so the list sorts by `statusRank`, a
+  GENERATED column declared in Prisma as its `dbgenerated` default — verbatim, or `migrate diff`
+  drifts — and pinned to the sequence by `code-constraints.test.ts`.
 - **`PaymentMethod` is its own code set, not `DisbursementMode` widened.** The first three codes
   agree; the fourth, CHECK, is how a Philippine corporate client settles a hauling invoice.
   Folding it into BANK_TRANSFER means a check number in a field labelled "transaction reference",

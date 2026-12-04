@@ -7,6 +7,7 @@ import {
   createStaffSchema,
   createThirdPartySchema,
   createTruckSchema,
+  createYardSchema,
   expenseCategoryListQuerySchema,
   masterDataListQuerySchema,
   updateClientSchema,
@@ -17,6 +18,8 @@ import {
   updateStaffSchema,
   updateThirdPartySchema,
   updateTruckSchema,
+  updateYardSchema,
+  yardListQuerySchema,
 } from '@eztruckr/types';
 import { createZodDto } from '../common/create-zod-dto';
 
@@ -55,6 +58,11 @@ export class UpdatePayeeDto extends createZodDto(updatePayeeSchema) {}
 
 export class CreateRouteDto extends createZodDto(createRouteSchema) {}
 export class UpdateRouteDto extends createZodDto(updateRouteSchema) {}
+
+/** Every kind of yard is one table; the list takes a type filter. */
+export class YardListQueryDto extends createZodDto(yardListQuerySchema) {}
+export class CreateYardDto extends createZodDto(createYardSchema) {}
+export class UpdateYardDto extends createZodDto(updateYardSchema) {}
 
 export class CreateExpenseCategoryDto extends createZodDto(createExpenseCategorySchema) {}
 export class UpdateExpenseCategoryDto extends createZodDto(updateExpenseCategorySchema) {}

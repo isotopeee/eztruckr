@@ -26,6 +26,7 @@ import {
   SHIPMENT_STATUS_LABELS,
   USER_ROLE_LABELS,
   COMMISSION_METHOD_LABELS,
+  YardType,
 } from './index';
 
 /**
@@ -50,12 +51,18 @@ describe('code sets are permanent', () => {
    * with their rows migrated to DELIVERED, not renumbered. The gap is the
    * point: COMPLETED stays 7, and nothing may ever take 5 or 6.
    */
+  it('pins every YardType code', () => {
+    expect(YardType).toEqual({ EMPTY_HOLDING: 1, EMPTY_RETURN: 2 });
+  });
+
   it('pins every ShipmentStatus code', () => {
     expect(ShipmentStatus).toEqual({
       DRAFT: 1,
       DISPATCHED: 2,
       IN_TRANSIT: 3,
       DELIVERED: 4,
+      EMPTY_AT_HOLDING_YARD: 9,
+      EMPTY_RETURNED: 10,
       COMPLETED: 7,
       CANCELLED: 8,
     });
@@ -220,7 +227,8 @@ describe('code guards', () => {
     // One past the highest allocated code, so this moves whenever one is
     // appended — which is the point of asserting it at all.
     expect(isShipmentStatus(ShipmentStatus.CANCELLED)).toBe(true);
-    expect(isShipmentStatus(9)).toBe(false);
+    expect(isShipmentStatus(ShipmentStatus.EMPTY_RETURNED)).toBe(true);
+    expect(isShipmentStatus(11)).toBe(false);
     expect(isShipmentStatus(2.5)).toBe(false);
     expect(isShipmentStatus('2')).toBe(false);
     expect(isShipmentStatus(null)).toBe(false);
@@ -235,6 +243,13 @@ describe('order-dependent logic', () => {
     expect(shipmentStatusAtLeast(ShipmentStatus.DELIVERED, ShipmentStatus.DELIVERED)).toBe(true);
     // Outside the sequence: a cancelled trip is not "at least" anything.
     expect(shipmentStatusAtLeast(ShipmentStatus.CANCELLED, ShipmentStatus.DRAFT)).toBe(false);
+    // Appended codes that belong mid-workflow: 9 and 10 sit before 7.
+    expect(shipmentStatusAtLeast(ShipmentStatus.EMPTY_RETURNED, ShipmentStatus.DELIVERED)).toBe(
+      true,
+    );
+    expect(shipmentStatusAtLeast(ShipmentStatus.EMPTY_RETURNED, ShipmentStatus.COMPLETED)).toBe(
+      false,
+    );
   });
 
   it('keeps the retired liquidation codes out of the set', () => {

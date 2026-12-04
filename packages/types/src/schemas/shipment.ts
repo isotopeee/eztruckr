@@ -12,7 +12,7 @@ import {
   PaymentVerificationStatus,
   paymentVerificationStatusSchema,
 } from '../codes/payment-verification-status';
-import { isShipmentStatus, shipmentStatusSchema } from '../codes/shipment-status';
+import { ShipmentStatus, isShipmentStatus, shipmentStatusSchema } from '../codes/shipment-status';
 import { shipmentDirectionSchema } from '../codes/shipment-direction';
 import {
   auditFieldsSchema,
@@ -319,6 +319,25 @@ export const shipmentSchema = auditFieldsSchema.extend({
   closedAt: z.string().nullable(),
   /** When the trip was called off. Null on every trip that was not. */
   cancelledAt: z.string().nullable().default(null),
+
+  /**
+   * Where the empty container went after delivery.
+   *
+   * The holding yard is optional — a trip may return its empty directly — so
+   * all three of its fields are null on such a trip even after the return.
+   * The return yard, its time and the EIR travel together: all set from
+   * EMPTY_RETURNED on, all null before it (and on trips completed before the
+   * step existed).
+   */
+  emptyHoldingYardId: z.string().nullable().default(null),
+  emptyHoldingYardName: z.string().nullable().default(null),
+  emptyAtHoldingYardAt: z.string().nullable().default(null),
+  emptyReturnYardId: z.string().nullable().default(null),
+  emptyReturnYardName: z.string().nullable().default(null),
+  emptyReturnedAt: z.string().nullable().default(null),
+  /** The Equipment Interchange Receipt, read through `/receipts/:id/content`. */
+  eirReceiptId: z.string().nullable().default(null),
+  eirFileName: z.string().nullable().default(null),
 
   /**
    * The rate chain, all computed by the API.
@@ -648,13 +667,74 @@ export type AssignTruckInput = z.infer<typeof assignTruckSchema>;
 // Status transitions and the gas rate override
 // ---------------------------------------------------------------------------
 
-export const transitionShipmentSchema = z.object({
-  to: shipmentStatusSchema,
-  /** Defaults to now; supplied so a trip can be recorded after the fact. */
-  occurredAt: isoDateTimeSchema.nullish().transform((value) => value ?? null),
-});
+export const transitionShipmentSchema = z
+  .object({
+    to: shipmentStatusSchema,
+    /** Defaults to now; supplied so a trip can be recorded after the fact. */
+    occurredAt: isoDateTimeSchema.nullish().transform((value) => value ?? null),
+    /**
+     * The yard the empty went to: a holding yard for EMPTY_AT_HOLDING_YARD, a
+     * return yard for EMPTY_RETURNED. Required by those two, refused by every
+     * other target — a yard on a dispatch would be silently dropped.
+     */
+    yardId: idSchema.nullish().transform((value) => value ?? null),
+    /**
+     * The uploaded Equipment Interchange Receipt. Required for EMPTY_RETURNED
+     * and refused elsewhere: the EIR is the return yard's proof the box came
+     * back, and a return without one is a claim nobody can check.
+     */
+    eirReceiptId: idSchema.nullish().transform((value) => value ?? null),
+  })
+  .superRefine((input, ctx) => {
+    const needsYard =
+      input.to === ShipmentStatus.EMPTY_AT_HOLDING_YARD ||
+      input.to === ShipmentStatus.EMPTY_RETURNED;
+    const needsEir = input.to === ShipmentStatus.EMPTY_RETURNED;
 
-export type TransitionShipmentInput = z.infer<typeof transitionShipmentSchema>;
+    if (needsYard && input.yardId === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['yardId'],
+        message:
+          input.to === ShipmentStatus.EMPTY_RETURNED
+            ? 'Name the return yard the empty went back to.'
+            : 'Name the holding yard the empty is at.',
+      });
+    }
+
+    if (!needsYard && input.yardId !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['yardId'],
+        message: 'Only an empty-container step takes a yard.',
+      });
+    }
+
+    if (needsEir && input.eirReceiptId === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['eirReceiptId'],
+        message: 'Upload the Equipment Interchange Receipt (EIR) to record the return.',
+      });
+    }
+
+    if (!needsEir && input.eirReceiptId !== null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['eirReceiptId'],
+        message: 'Only the empty return takes an EIR.',
+      });
+    }
+  });
+
+/**
+ * The yard and the EIR are optional on the TYPE, though the schema always
+ * fills them: a caller moving a trip to a step that takes neither should not
+ * have to spell out two nulls, and the service reads both with `?? null`.
+ */
+type ParsedTransition = z.infer<typeof transitionShipmentSchema>;
+export type TransitionShipmentInput = Omit<ParsedTransition, 'yardId' | 'eirReceiptId'> &
+  Partial<Pick<ParsedTransition, 'yardId' | 'eirReceiptId'>>;
 
 /**
  * The gas rate as it stands on one shipment.

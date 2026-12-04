@@ -20,12 +20,20 @@ import { defineCodeSet } from './code-set';
  * DELIVERED by migration `20261106120000_retire_liquidation_shipment_statuses`.
  * NEVER REUSE 5 OR 6: a backup restored from before that migration still holds
  * them, and must fail the check constraint rather than mean something new.
+ *
+ * 9 (EMPTY_AT_HOLDING_YARD) and 10 (EMPTY_RETURNED) were appended after
+ * COMPLETED was allocated but belong BEFORE it in the workflow — the case the
+ * sequence below exists for. They are declared here in workflow order so the
+ * object reads like the lifecycle; the codes are what is permanent, not the
+ * key order.
  */
 export const ShipmentStatus = {
   DRAFT: 1,
   DISPATCHED: 2,
   IN_TRANSIT: 3,
   DELIVERED: 4,
+  EMPTY_AT_HOLDING_YARD: 9,
+  EMPTY_RETURNED: 10,
   COMPLETED: 7,
   CANCELLED: 8,
 } as const;
@@ -43,6 +51,8 @@ export const SHIPMENT_STATUS_LABELS: Readonly<Record<ShipmentStatus, string>> = 
   [ShipmentStatus.DISPATCHED]: 'Dispatched',
   [ShipmentStatus.IN_TRANSIT]: 'In transit',
   [ShipmentStatus.DELIVERED]: 'Delivered',
+  [ShipmentStatus.EMPTY_AT_HOLDING_YARD]: 'Empty at holding yard',
+  [ShipmentStatus.EMPTY_RETURNED]: 'Empty returned',
   [ShipmentStatus.COMPLETED]: 'Completed',
   [ShipmentStatus.CANCELLED]: 'Cancelled',
 };
@@ -61,6 +71,8 @@ export const SHIPMENT_STATUS_SEQUENCE: readonly ShipmentStatus[] = [
   ShipmentStatus.DISPATCHED,
   ShipmentStatus.IN_TRANSIT,
   ShipmentStatus.DELIVERED,
+  ShipmentStatus.EMPTY_AT_HOLDING_YARD,
+  ShipmentStatus.EMPTY_RETURNED,
   ShipmentStatus.COMPLETED,
 ];
 
@@ -83,7 +95,16 @@ export function shipmentStatusAtLeast(
 /**
  * Transitions a human may ask for, as `from -> to`.
  *
- * DELIVERED -> COMPLETED is requested like the rest, but guarded: closing is
+ * AFTER DELIVERY THE EMPTY CONTAINER GOES BACK. DELIVERED moves either to
+ * EMPTY_AT_HOLDING_YARD — the empty parked at a holding yard while it waits for
+ * a return slot — or straight to EMPTY_RETURNED when it went back directly.
+ * The holding yard is optional; the return is not, so there is no longer a
+ * path from DELIVERED to COMPLETED. Both name their yard, and the return
+ * requires the Equipment Interchange Receipt (EIR) the return yard issued —
+ * `ShipmentsService.transition` checks that, because it is a fact about the
+ * request rather than about the status.
+ *
+ * EMPTY_RETURNED -> COMPLETED is requested like the rest, but guarded: closing is
  * refused until every liquidation account is approved and commissions are
  * computed (`ShipmentsService.assertReadyToComplete`). Those are facts about rows,
  * so they are checked there rather than encoded as statuses here.
@@ -102,7 +123,9 @@ const ALLOWED_MANUAL_TRANSITIONS: Readonly<Record<ShipmentStatus, readonly Shipm
   [ShipmentStatus.DRAFT]: [ShipmentStatus.DISPATCHED, ShipmentStatus.CANCELLED],
   [ShipmentStatus.DISPATCHED]: [ShipmentStatus.IN_TRANSIT, ShipmentStatus.CANCELLED],
   [ShipmentStatus.IN_TRANSIT]: [ShipmentStatus.DELIVERED],
-  [ShipmentStatus.DELIVERED]: [ShipmentStatus.COMPLETED],
+  [ShipmentStatus.DELIVERED]: [ShipmentStatus.EMPTY_AT_HOLDING_YARD, ShipmentStatus.EMPTY_RETURNED],
+  [ShipmentStatus.EMPTY_AT_HOLDING_YARD]: [ShipmentStatus.EMPTY_RETURNED],
+  [ShipmentStatus.EMPTY_RETURNED]: [ShipmentStatus.COMPLETED],
   [ShipmentStatus.COMPLETED]: [],
   [ShipmentStatus.CANCELLED]: [],
 };

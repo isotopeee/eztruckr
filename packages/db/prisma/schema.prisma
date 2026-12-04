@@ -163,6 +163,10 @@ model User {
   routesUpdated Route[] @relation("RouteUpdatedBy")
   routesDeleted Route[] @relation("RouteDeletedBy")
 
+  yardsCreated Yard[] @relation("YardCreatedBy")
+  yardsUpdated Yard[] @relation("YardUpdatedBy")
+  yardsDeleted Yard[] @relation("YardDeletedBy")
+
   expenseCategoriesCreated ExpenseCategory[] @relation("ExpenseCategoryCreatedBy")
   expenseCategoriesUpdated ExpenseCategory[] @relation("ExpenseCategoryUpdatedBy")
   expenseCategoriesDeleted ExpenseCategory[] @relation("ExpenseCategoryDeletedBy")
@@ -209,9 +213,9 @@ model User {
   receiptsUpdated Receipt[] @relation("ReceiptUpdatedBy")
   receiptsDeleted Receipt[] @relation("ReceiptDeletedBy")
 
-  billableExpensesCreated BillableExpense[] @relation("BillableExpenseCreatedBy")
-  billableExpensesUpdated BillableExpense[] @relation("BillableExpenseUpdatedBy")
-  billableExpensesDeleted BillableExpense[] @relation("BillableExpenseDeletedBy")
+  billableExpensesCreated  BillableExpense[] @relation("BillableExpenseCreatedBy")
+  billableExpensesUpdated  BillableExpense[] @relation("BillableExpenseUpdatedBy")
+  billableExpensesDeleted  BillableExpense[] @relation("BillableExpenseDeletedBy")
   billableExpensesVerified BillableExpense[] @relation("BillableExpenseVerifiedBy")
 
   companyPaidExpensesCreated CompanyPaidExpense[] @relation("CompanyPaidExpenseCreatedBy")
@@ -222,9 +226,9 @@ model User {
   operationExpensesUpdated OperationExpense[] @relation("OperationExpenseUpdatedBy")
   operationExpensesDeleted OperationExpense[] @relation("OperationExpenseDeletedBy")
 
-  additionalChargesCreated AdditionalCharge[] @relation("AdditionalChargeCreatedBy")
-  additionalChargesUpdated AdditionalCharge[] @relation("AdditionalChargeUpdatedBy")
-  additionalChargesDeleted AdditionalCharge[] @relation("AdditionalChargeDeletedBy")
+  additionalChargesCreated  AdditionalCharge[] @relation("AdditionalChargeCreatedBy")
+  additionalChargesUpdated  AdditionalCharge[] @relation("AdditionalChargeUpdatedBy")
+  additionalChargesDeleted  AdditionalCharge[] @relation("AdditionalChargeDeletedBy")
   additionalChargesVerified AdditionalCharge[] @relation("AdditionalChargeVerifiedBy")
 
   clientPaymentsCreated ClientPayment[] @relation("ClientPaymentCreatedBy")
@@ -712,6 +716,45 @@ model Route {
   @@map("route")
 }
 
+/// Somewhere a container is held or returned. `yardType` (code set YardType)
+/// says which: 1 EMPTY_HOLDING, where an empty waits after delivery; 2
+/// EMPTY_RETURN, where the shipping line takes it back and issues the EIR.
+///
+/// ONE TABLE WITH A TYPE, so a new kind of yard is a code, not a table. ONE
+/// TYPE PER ROW: a depot that does both is two rows. Which step may name which
+/// type is checked by `ShipmentsService` — a foreign key cannot see the type.
+model Yard {
+  id String @id @default(dbgenerated("uuidv7()")) @db.Uuid
+
+  /// Code set: YardType (1 EMPTY_HOLDING, 2 EMPTY_RETURN).
+  yardType Int @db.SmallInt
+
+  /// Partial-unique on (yardType, name) WHERE "deletedAt" IS NULL.
+  name    String
+  address String?
+  remarks String?
+
+  isActive Boolean @default(true)
+
+  holdingShipments Shipment[] @relation("ShipmentEmptyHoldingYard")
+  returnShipments  Shipment[] @relation("ShipmentEmptyReturnYard")
+
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
+  createdBy     String?   @db.Uuid
+  createdByUser User?     @relation("YardCreatedBy", fields: [createdBy], references: [id], onDelete: Restrict)
+  updatedBy     String?   @db.Uuid
+  updatedByUser User?     @relation("YardUpdatedBy", fields: [updatedBy], references: [id], onDelete: Restrict)
+  deletedAt     DateTime? @db.Timestamptz(6)
+  deletedBy     String?   @db.Uuid
+  deletedByUser User?     @relation("YardDeletedBy", fields: [deletedBy], references: [id], onDelete: Restrict)
+
+  @@index([yardType])
+  @@index([isActive])
+  @@index([deletedAt])
+  @@map("yard")
+}
+
 /// Categories for liquidation lines and billable expenses
 /// (fuel, toll, food, parking, ferry, gate pass, miscellaneous).
 model ExpenseCategory {
@@ -765,13 +808,13 @@ model ExpenseCategory {
   /// rule about what a written row had to contain; this decides what a picker
   /// OFFERS, which is the `isActive` question — relaxing it later leaves every
   /// past row reading correctly.
-  offeredOnTrips        Boolean @default(true)
-  offeredOnOverhead     Boolean @default(false)
+  offeredOnTrips    Boolean @default(true)
+  offeredOnOverhead Boolean @default(false)
   /// 10, not 0: the seeded categories are spaced 10 apart, so a category added
   /// without a stated order lands beside the first rather than ahead of
   /// everything — and 0 made "unspecified" indistinguishable from "first".
-  sortOrder             Int     @default(10)
-  isActive              Boolean @default(true)
+  sortOrder         Int     @default(10)
+  isActive          Boolean @default(true)
 
   liquidationLines    LiquidationLine[]
   billableExpenses    BillableExpense[]
@@ -946,7 +989,8 @@ model Shipment {
   shipmentNumber String
 
   /// Code set: ShipmentStatus (1 DRAFT, 2 DISPATCHED, 3 IN_TRANSIT,
-  /// 4 DELIVERED, 7 COMPLETED, 8 CANCELLED). Order comes from the declared
+  /// 4 DELIVERED, 9 EMPTY_AT_HOLDING_YARD, 10 EMPTY_RETURNED, 7 COMPLETED,
+  /// 8 CANCELLED). Order comes from the declared
   /// sequence in @eztruckr/types, never from the numeric value. CANCELLED is
   /// outside that sequence: a way out of the workflow, not a step along it.
   ///
@@ -954,6 +998,16 @@ model Shipment {
   /// where a delivered trip's paperwork stands is read from its liquidation
   /// accounts, not restated here.
   status Int @default(1) @db.SmallInt
+
+  /// GENERATED ALWAYS in Postgres from `status` — position in
+  /// SHIPMENT_STATUS_SEQUENCE, 99 for CANCELLED. Never written: the database
+  /// refuses it. Exists only so the list can sort Status in workflow order,
+  /// which the codes stopped matching when 9 and 10 were appended before 7.
+  /// Prisma cannot model a generated column and reads the expression back as
+  /// a default, so it is declared as one — verbatim as Postgres prints it, or
+  /// `migrate diff` reports drift. `code-constraints.test.ts` pins it to the
+  /// sequence.
+  statusRank Int? @default(dbgenerated("\nCASE status\n    WHEN 1 THEN 0\n    WHEN 2 THEN 1\n    WHEN 3 THEN 2\n    WHEN 4 THEN 3\n    WHEN 9 THEN 4\n    WHEN 10 THEN 5\n    WHEN 7 THEN 6\n    ELSE 99\nEND")) @db.SmallInt
 
   clientId String @db.Uuid
   client   Client @relation(fields: [clientId], references: [id], onDelete: Restrict)
@@ -1004,6 +1058,26 @@ model Shipment {
   closedAt     DateTime? @db.Timestamptz(6)
   /// Stamped when the trip is called off (status CANCELLED), and never otherwise.
   cancelledAt  DateTime? @db.Timestamptz(6)
+
+  // --- the empty container, after delivery --------------------------------
+  /// The yard (type EMPTY_HOLDING) the empty was parked at. Optional step: null on a trip
+  /// whose empty went straight back. Yard and time travel together (CHECK).
+  emptyHoldingYardId   String?   @db.Uuid
+  emptyHoldingYard     Yard?     @relation("ShipmentEmptyHoldingYard", fields: [emptyHoldingYardId], references: [id], onDelete: Restrict)
+  emptyAtHoldingYardAt DateTime? @db.Timestamptz(6)
+
+  /// Where (a yard of type EMPTY_RETURN) the empty went back, when, and the
+  /// EIR proving it. All three or
+  /// none (CHECK); required from EMPTY_RETURNED on, except on trips completed
+  /// before the step existed.
+  emptyReturnYardId String?   @db.Uuid
+  emptyReturnYard   Yard?     @relation("ShipmentEmptyReturnYard", fields: [emptyReturnYardId], references: [id], onDelete: Restrict)
+  emptyReturnedAt   DateTime? @db.Timestamptz(6)
+  /// RESTRICT, unlike every other receipt link: the EIR is required, so a
+  /// receipt that vanished from under it would break the CHECK rather than
+  /// quietly leave an attachment-less row.
+  eirReceiptId      String?   @db.Uuid
+  eirReceipt        Receipt?  @relation(fields: [eirReceiptId], references: [id], onDelete: Restrict)
 
   // --- rate chain: gross - tpc = net ------------------------------------
   grossRate      Decimal  @db.Decimal(15, 4)
@@ -1117,6 +1191,8 @@ model Shipment {
   @@index([helperId])
   @@index([truckId])
   @@index([dispatchedAt])
+  @@index([emptyHoldingYardId])
+  @@index([emptyReturnYardId])
   @@index([deletedAt])
   @@map("shipment")
 }
@@ -1608,6 +1684,7 @@ model Receipt {
   allowances          Allowance[]
   settlements         Settlement[]
   clientPayments      ClientPayment[]
+  shipmentEirs        Shipment[]
 
   createdAt     DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
@@ -1808,7 +1885,7 @@ model BillableExpense {
   billedAmount Decimal @db.Decimal(15, 4)
 
   /// When the money left, which is not when the row was typed.
-  spentAt DateTime @db.Timestamptz(6)
+  spentAt          DateTime @db.Timestamptz(6)
   /// Whether this amount feeds the commission base. The one field with no
   /// counterpart on a company-paid expense, because only this side can.
   isCommissionable Boolean  @default(false)

@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { Prisma, withDeleted } from '@eztruckr/db';
 import {
+  YARD_TYPE_LABELS,
+  YardType,
   allowedManualTransitions,
   AllowanceRequestStatus,
   areBookingDetailsCorrectable,
@@ -89,6 +91,9 @@ const SHIPMENT_INCLUDE = {
   truck: { select: { plateNumber: true } },
   driver: { select: { firstName: true, lastName: true } },
   helper: { select: { firstName: true, lastName: true } },
+  emptyHoldingYard: { select: { name: true } },
+  emptyReturnYard: { select: { name: true } },
+  eirReceipt: { select: { fileName: true } },
 } satisfies Prisma.ShipmentInclude;
 
 type ShipmentRow = Prisma.ShipmentGetPayload<{ include: typeof SHIPMENT_INCLUDE }>;
@@ -101,15 +106,12 @@ type ShipmentRow = Prisma.ShipmentGetPayload<{ include: typeof SHIPMENT_INCLUDE 
  * rate on this page", which is not a question anybody asks and is indeed the
  * bug that looks most like a working feature.
  *
- * STATUS ORDERS BY ITS NUMERIC CODE, which is the one clause here that needs
- * defending — `@eztruckr/types` is emphatic that workflow order comes from
- * SHIPMENT_STATUS_SEQUENCE and never from the value. It holds today only
- * because the codes happen to ascend with that sequence, and Prisma cannot
- * express "order by position in this list" without dropping the whole query to
- * raw SQL. So the coincidence is pinned by a test instead
- * (`shipment-status-sort.test.ts`): append a status that belongs mid-workflow
- * and it fails, which is the moment to write the CASE mapping rather than ship
- * a list that quietly sorts Closed before Draft.
+ * STATUS ORDERS BY `statusRank`, a column Postgres generates from the code:
+ * its position in SHIPMENT_STATUS_SEQUENCE. The code itself stopped ascending
+ * with the workflow when EMPTY_AT_HOLDING_YARD (9) and EMPTY_RETURNED (10)
+ * were appended before COMPLETED (7), and Prisma cannot order by position in a
+ * list without dropping to raw SQL. `code-constraints.test.ts` pins the
+ * generated CASE to the sequence.
  */
 function orderFor(
   sort: ShipmentSortField,
@@ -128,7 +130,7 @@ function orderFor(
     client: { client: { name: direction } },
     container: { containerNumber: blanksLast },
     netRate: { netRate: direction },
-    status: { status: direction },
+    status: { statusRank: direction },
   };
 
   // Ties broken on the id, which is a uuidv7 — unique, and minted in creation
@@ -837,6 +839,17 @@ export class ShipmentsService {
       data.deliveredAt = occurredAt;
     }
 
+    if (input.to === ShipmentStatus.EMPTY_AT_HOLDING_YARD) {
+      data.emptyHoldingYardId = await this.liveYard(YardType.EMPTY_HOLDING, input.yardId ?? null);
+      data.emptyAtHoldingYardAt = occurredAt;
+    }
+
+    if (input.to === ShipmentStatus.EMPTY_RETURNED) {
+      data.emptyReturnYardId = await this.liveYard(YardType.EMPTY_RETURN, input.yardId ?? null);
+      data.eirReceiptId = await this.unattachedEir(input.eirReceiptId ?? null, id);
+      data.emptyReturnedAt = occurredAt;
+    }
+
     if (input.to === ShipmentStatus.COMPLETED) {
       await this.assertReadyToComplete(current);
       data.closedAt = occurredAt;
@@ -1452,6 +1465,82 @@ export class ShipmentsService {
     });
   }
 
+  /**
+   * The yard an empty-container step names: it must exist, be of the type the
+   * step takes, and still be offered. A deactivated yard stays valid on the
+   * trips that already name it — that is what deactivating instead of deleting
+   * is for — but is not one to record a new movement against.
+   *
+   * THE TYPE IS CHECKED HERE because nothing else can: both shipment columns
+   * point at the one `yard` table, and a foreign key cannot see `yardType`.
+   */
+  private async liveYard(type: YardType, yardId: string | null): Promise<string> {
+    const noun = YARD_TYPE_LABELS[type].toLowerCase();
+    const refuse = (message: string) =>
+      new BadRequestException({
+        message: 'Validation failed',
+        errors: [{ path: 'yardId', message }],
+      });
+
+    if (yardId === null) {
+      throw refuse(`Name the ${noun}.`);
+    }
+
+    const yard = await this.prisma.client.yard.findFirst({ where: { id: yardId } });
+
+    if (!yard) {
+      throw refuse(`No yard with id ${yardId}`);
+    }
+
+    if (yard.yardType !== type) {
+      throw refuse(`${yard.name} is not an ${noun}.`);
+    }
+
+    if (!yard.isActive) {
+      throw refuse(`${yard.name} is no longer an active ${noun}.`);
+    }
+
+    return yard.id;
+  }
+
+  /**
+   * The EIR for a return: an uploaded receipt that no OTHER trip already
+   * names. Checked rather than trusted, exactly as `ReceiptsService.assertExists`
+   * checks a line's receipt — without it, one trip's EIR could be quoted as
+   * another's proof, and the return of the second box would rest on paper
+   * that says nothing about it.
+   */
+  private async unattachedEir(receiptId: string | null, shipmentId: string): Promise<string> {
+    const refuse = (message: string) =>
+      new BadRequestException({
+        message: 'Validation failed',
+        errors: [{ path: 'eirReceiptId', message }],
+      });
+
+    if (receiptId === null) {
+      throw refuse('Upload the Equipment Interchange Receipt (EIR) to record the return.');
+    }
+
+    const receipt = await this.prisma.client.receipt.findFirst({
+      where: { id: receiptId },
+      select: { id: true },
+    });
+
+    if (!receipt) {
+      throw refuse(`No receipt with id ${receiptId}`);
+    }
+
+    const elsewhere = await withDeleted(() =>
+      this.shipments.count({ where: { eirReceiptId: receiptId, id: { not: shipmentId } } }),
+    );
+
+    if (elsewhere > 0) {
+      throw refuse('That file is already the EIR of another shipment. Upload this trip’s own.');
+    }
+
+    return receipt.id;
+  }
+
   private explainDeadEnd(from: ShipmentStatus, shipmentNumber: string): string {
     if (from === ShipmentStatus.COMPLETED) {
       return `Shipment ${shipmentNumber} is completed. The workflow does not run backwards, because the frozen rates and computed commissions behind it have no defined behaviour in reverse.`;
@@ -1831,6 +1920,15 @@ export function toShipment(row: ShipmentRow): Shipment {
     deliveredAt: dateToIso(row.deliveredAt),
     closedAt: dateToIso(row.closedAt),
     cancelledAt: dateToIso(row.cancelledAt),
+
+    emptyHoldingYardId: row.emptyHoldingYardId,
+    emptyHoldingYardName: row.emptyHoldingYard?.name ?? null,
+    emptyAtHoldingYardAt: dateToIso(row.emptyAtHoldingYardAt),
+    emptyReturnYardId: row.emptyReturnYardId,
+    emptyReturnYardName: row.emptyReturnYard?.name ?? null,
+    emptyReturnedAt: dateToIso(row.emptyReturnedAt),
+    eirReceiptId: row.eirReceiptId,
+    eirFileName: row.eirReceipt?.fileName ?? null,
 
     grossRate: row.grossRate.toString(),
     tpcAmount: row.tpcAmount.toString(),

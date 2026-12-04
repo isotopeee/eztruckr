@@ -31,6 +31,7 @@ import { ReceiptsService } from './receipts.service';
 import { SettlementService } from './settlement.service';
 import { ShipmentAccessService } from './shipment-access.service';
 import { ensurePendingLiquidation } from './pending-liquidation';
+import { emptyReturnedFields } from '../shipments/empty-return.fixture';
 
 /**
  * The three assertions the Phase 5 brief asks for, against a real database.
@@ -151,6 +152,7 @@ const CLEANUP_STATEMENTS = [
   `DELETE FROM "audit_log" WHERE "entityType" = 'Liquidation' AND "entityId" NOT IN
      (SELECT id::text FROM "liquidation")`,
   `DELETE FROM "shipment" WHERE id::text LIKE '${PREFIX}%'`,
+  `DELETE FROM "yard" WHERE id::text LIKE '${PREFIX}%'`,
   `DELETE FROM "expense_category" WHERE id::text LIKE '${PREFIX}%'`,
   // After liquidation_line, which is the only thing here that names one.
   `DELETE FROM "payee" WHERE id::text LIKE '${PREFIX}%'`,
@@ -1250,7 +1252,7 @@ describe('two people holding cash on one trip', () => {
         data: {
           id: shipmentId,
           shipmentNumber: id('SHP-close-no-advance').toUpperCase(),
-          status: ShipmentStatus.DELIVERED,
+          ...(await emptyReturnedFields(prisma, id, 'close-no-advance')),
           clientId,
           driverId,
           origin: 'Manila',
@@ -1292,7 +1294,10 @@ describe('two people holding cash on one trip', () => {
     await act(async () =>
       prisma.shipment.update({
         where: { id: shipmentId },
-        data: { commissionsComputedAt: new Date() },
+        data: {
+          ...(await emptyReturnedFields(prisma, id, 'close-two-accounts')),
+          commissionsComputedAt: new Date(),
+        },
       }),
     );
 

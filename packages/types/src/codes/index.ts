@@ -17,3 +17,4 @@ export * from './commission-method';
 export * from './payout-run-status';
 export * from './payee-type';
 export * from './shipment-direction';
+export * from './yard-type';

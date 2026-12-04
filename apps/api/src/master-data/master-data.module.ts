@@ -15,10 +15,12 @@ import { ThirdPartiesController } from './third-parties.controller';
 import { ThirdPartiesService } from './third-parties.service';
 import { TrucksController } from './trucks.controller';
 import { TrucksService } from './trucks.service';
+import { YardsController } from './yards.controller';
+import { YardsService } from './yards.service';
 
 /**
  * The reference tables everything else points at: trucks, crew, clients,
- * brokers, payees, routes, expense categories and commission rules.
+ * brokers, payees, routes, yards, expense categories and commission rules.
  *
  * Brokers and payees are both counterparties and are deliberately separate
  * tables — see the docblock on `Payee` in the schema. A broker's cut is netted
@@ -36,6 +38,7 @@ import { TrucksService } from './trucks.service';
     ThirdPartiesController,
     PayeesController,
     RoutesController,
+    YardsController,
     ExpenseCategoriesController,
     CommissionRulesController,
   ],
@@ -46,6 +49,7 @@ import { TrucksService } from './trucks.service';
     ThirdPartiesService,
     PayeesService,
     RoutesService,
+    YardsService,
     ExpenseCategoriesService,
     CommissionRulesService,
   ],

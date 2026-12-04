@@ -59,6 +59,8 @@ const CLEANUP_ORDER = [
   'commission_rule',
   'expense_category',
   'route',
+  // After shipment, which names them.
+  'yard',
   'third_party',
   // After liquidation_line and company_paid_expense, the two that name it.
   'payee',

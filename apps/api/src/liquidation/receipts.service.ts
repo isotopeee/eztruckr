@@ -63,6 +63,8 @@ const ATTACHMENT_INCLUDE = {
   billableExpenses: { select: { shipmentId: true } },
   allowances: { select: { shipmentId: true } },
   settlements: { select: { shipmentId: true } },
+  // The EIR of a returned empty: the crew who ran the trip carried it back.
+  shipmentEirs: { select: { id: true } },
 } satisfies Prisma.ReceiptInclude;
 
 type ReceiptRow = Prisma.ReceiptGetPayload<Record<string, never>>;
@@ -174,6 +176,7 @@ export class ReceiptsService {
       ...row.billableExpenses.map((expense) => expense.shipmentId),
       ...row.allowances.map((allowance) => allowance.shipmentId),
       ...row.settlements.map((settlement) => settlement.shipmentId),
+      ...row.shipmentEirs.map((shipment) => shipment.id),
     ];
 
     if (shipmentIds.length === 0) {
@@ -297,8 +300,9 @@ export class ReceiptsService {
       // this sweep will call an orphan and hard-delete out from under a row
       // that is still showing it. `company_paid_expense` was missing and is the
       // reason this is now spelled out; `operation_expense` is the newest, and
-      // is the first entry here that hangs off no shipment at all.
-      const [lines, billable, companyPaid, overhead, allowances, settlements, payments] =
+      // is the first entry here that hangs off no shipment at all. `shipment`
+      // itself joined with the EIR, its first column naming a receipt.
+      const [lines, billable, companyPaid, overhead, allowances, settlements, payments, eirs] =
         await Promise.all([
           this.prisma.client.liquidationLine.count({ where: { receiptId } }),
           this.prisma.client.billableExpense.count({ where: { receiptId } }),
@@ -307,9 +311,10 @@ export class ReceiptsService {
           this.prisma.client.allowance.count({ where: { receiptId } }),
           this.prisma.client.settlement.count({ where: { receiptId } }),
           this.prisma.client.clientPayment.count({ where: { receiptId } }),
+          this.prisma.client.shipment.count({ where: { eirReceiptId: receiptId } }),
         ]);
 
-      return lines + billable + companyPaid + overhead + allowances + settlements + payments;
+      return lines + billable + companyPaid + overhead + allowances + settlements + payments + eirs;
     });
   }
 

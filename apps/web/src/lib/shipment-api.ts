@@ -190,10 +190,19 @@ export function assignTruck(id: string, truckId: string | null): Promise<Shipmen
   });
 }
 
-export function transitionShipment(id: string, to: ShipmentStatus): Promise<Shipment> {
+/**
+ * The empty-container steps carry what they record: the yard for both, and the
+ * uploaded EIR for the return. Every other step sends neither, and the API
+ * refuses them if it does.
+ */
+export function transitionShipment(
+  id: string,
+  to: ShipmentStatus,
+  details: { yardId?: string; eirReceiptId?: string } = {},
+): Promise<Shipment> {
   return apiFetch<Shipment>(`/shipments/${id}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ to }),
+    body: JSON.stringify({ to, ...details }),
   });
 }
 

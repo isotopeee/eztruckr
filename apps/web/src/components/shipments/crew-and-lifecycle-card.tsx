@@ -7,6 +7,8 @@ import {
   SHIPMENT_STATUS_LABELS,
   ShipmentStatus as ShipmentStatusCode,
   UserRole,
+  YARD_TYPE_LABELS,
+  YardType,
   allowedManualTransitions,
   isShipmentCancellable,
   type Staff,
@@ -14,8 +16,9 @@ import {
   type Shipment,
   type ShipmentStatus,
   type Truck,
+  type Yard,
 } from '@eztruckr/types';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Paperclip } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -36,11 +39,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { ApiError, apiFetch } from '@/lib/api-client';
+import { ApiError, apiFetch, receiptContentUrl } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/format';
 import { liquidationKeys } from '@/lib/liquidation-api';
 import { assignCrew, assignTruck, shipmentKeys, transitionShipment } from '@/lib/shipment-api';
 import { useCurrentUser } from '@/lib/use-current-user';
+import { ReceiptField } from './receipt-field';
 
 const UNASSIGNED = '__none__';
 
@@ -60,6 +64,8 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
   const [helperId, setHelperId] = useState(shipment.helperId ?? UNASSIGNED);
   const [truckId, setTruckId] = useState(shipment.truckId ?? UNASSIGNED);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  // The empty-container step being recorded, if its dialog is open.
+  const [emptyStep, setEmptyStep] = useState<EmptyStep | null>(null);
 
   /**
    * Mirrors `CAN_WRITE_SHIPMENTS` and `ROLES_BY_TRANSITION` on the API, which
@@ -140,9 +146,18 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
   });
 
   const move = useMutation({
-    mutationFn: (to: ShipmentStatus) => transitionShipment(shipment.id, to),
+    mutationFn: ({
+      to,
+      yardId,
+      eirReceiptId,
+    }: {
+      to: ShipmentStatus;
+      yardId?: string;
+      eirReceiptId?: string;
+    }) => transitionShipment(shipment.id, to, { yardId, eirReceiptId }),
     onSuccess: (updated) => {
       toast.success(`Shipment is now ${SHIPMENT_STATUS_LABELS[updated.status].toLowerCase()}`);
+      setEmptyStep(null);
       void invalidate();
     },
     onError,
@@ -159,7 +174,8 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
   );
   const mayCancel = canDispatch && isShipmentCancellable(shipment.status);
 
-  const mayDrive = (to: ShipmentStatus) => (to === 7 ? canComplete : canDispatch);
+  const mayDrive = (to: ShipmentStatus) =>
+    to === ShipmentStatusCode.COMPLETED ? canComplete : canDispatch;
 
   return (
     <Card>
@@ -254,6 +270,39 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
                 <dd>{formatDateTime(shipment.deliveredAt)}</dd>
               </>
             ) : null}
+            {shipment.emptyAtHoldingYardAt ? (
+              <>
+                <dt>Empty at holding yard</dt>
+                <dd>
+                  {shipment.emptyHoldingYardName ?? '—'} ·{' '}
+                  {formatDateTime(shipment.emptyAtHoldingYardAt)}
+                </dd>
+              </>
+            ) : null}
+            {shipment.emptyReturnedAt ? (
+              <>
+                <dt>Empty returned</dt>
+                <dd>
+                  {shipment.emptyReturnYardName ?? '—'} · {formatDateTime(shipment.emptyReturnedAt)}
+                </dd>
+              </>
+            ) : null}
+            {shipment.eirReceiptId ? (
+              <>
+                <dt>EIR</dt>
+                <dd>
+                  <a
+                    href={receiptContentUrl(shipment.eirReceiptId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 underline underline-offset-2"
+                  >
+                    <Paperclip className="h-3 w-3" />
+                    {shipment.eirFileName ?? 'View'}
+                  </a>
+                </dd>
+              </>
+            ) : null}
             {shipment.closedAt ? (
               <>
                 <dt>Completed</dt>
@@ -278,7 +327,7 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
                   size="sm"
                   variant="outline"
                   disabled={move.isPending || !mayDrive(to)}
-                  onClick={() => move.mutate(to)}
+                  onClick={() => (isEmptyStep(to) ? setEmptyStep(to) : move.mutate({ to }))}
                 >
                   Mark {SHIPMENT_STATUS_LABELS[to].toLowerCase()}
                 </Button>
@@ -286,7 +335,21 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
             </div>
           )}
 
-          {transitions.includes(7) ? (
+          {transitions.includes(ShipmentStatusCode.EMPTY_AT_HOLDING_YARD) ? (
+            <p className="text-muted-foreground text-xs">
+              The holding yard is optional — mark the empty returned directly if it went straight
+              back.
+            </p>
+          ) : null}
+
+          {transitions.includes(ShipmentStatusCode.EMPTY_RETURNED) ? (
+            <p className="text-muted-foreground text-xs">
+              Recording the return needs the return yard and the Equipment Interchange Receipt
+              (EIR).
+            </p>
+          ) : null}
+
+          {transitions.includes(ShipmentStatusCode.COMPLETED) ? (
             <p className="text-muted-foreground text-xs">
               Completing needs every liquidation approved and commissions computed.
             </p>
@@ -333,7 +396,7 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
                 disabled={move.isPending}
                 onClick={() => {
                   setConfirmingCancel(false);
-                  move.mutate(ShipmentStatusCode.CANCELLED);
+                  move.mutate({ to: ShipmentStatusCode.CANCELLED });
                 }}
               >
                 {move.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
@@ -342,8 +405,128 @@ export function CrewAndLifecycleCard({ shipment }: { shipment: Shipment }) {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {emptyStep !== null ? (
+          <EmptyStepDialog
+            step={emptyStep}
+            shipmentNumber={shipment.shipmentNumber}
+            pending={move.isPending}
+            onCancel={() => setEmptyStep(null)}
+            onConfirm={(yardId, eirReceiptId) =>
+              move.mutate({ to: emptyStep, yardId, eirReceiptId: eirReceiptId ?? undefined })
+            }
+          />
+        ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+type EmptyStep =
+  typeof ShipmentStatusCode.EMPTY_AT_HOLDING_YARD | typeof ShipmentStatusCode.EMPTY_RETURNED;
+
+function isEmptyStep(to: ShipmentStatus): to is EmptyStep {
+  return (
+    to === ShipmentStatusCode.EMPTY_AT_HOLDING_YARD || to === ShipmentStatusCode.EMPTY_RETURNED
+  );
+}
+
+/**
+ * Where the empty went: a yard for both steps, and the EIR for the return.
+ *
+ * The yard list is the active directory only — the API refuses a deactivated
+ * yard for a new movement, so offering one would be offering a refusal. Both
+ * fields are re-checked server-side; disabling Confirm is a courtesy.
+ */
+function EmptyStepDialog({
+  step,
+  shipmentNumber,
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  step: EmptyStep;
+  shipmentNumber: string;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: (yardId: string, eirReceiptId: string | null) => void;
+}) {
+  const returning = step === ShipmentStatusCode.EMPTY_RETURNED;
+  const yardType = returning ? YardType.EMPTY_RETURN : YardType.EMPTY_HOLDING;
+  const noun = YARD_TYPE_LABELS[yardType].toLowerCase();
+
+  const [yardId, setYardId] = useState('');
+  const [eir, setEir] = useState<{ id: string | null; fileName: string | null }>({
+    id: null,
+    fileName: null,
+  });
+
+  const yards = useQuery({
+    queryKey: ['yards', 'assignable', yardType],
+    queryFn: () => apiFetch<Page<Yard>>(`/yards?pageSize=200&yardType=${yardType}`),
+  });
+
+  const ready = yardId !== '' && (!returning || eir.id !== null);
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && onCancel()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {returning ? 'Empty returned' : 'Empty at holding yard'} · {shipmentNumber}
+          </DialogTitle>
+          <DialogDescription>
+            {returning
+              ? 'Record where the empty container went back, with the Equipment Interchange Receipt the return yard issued.'
+              : 'Record the holding yard the empty container is parked at while it waits to be returned.'}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4 text-sm">
+          <div className="space-y-1">
+            <Label htmlFor="empty-yard">{returning ? 'Return yard' : 'Holding yard'}</Label>
+            <Select value={yardId} onValueChange={setYardId}>
+              <SelectTrigger id="empty-yard">
+                <SelectValue placeholder={`Choose a ${noun}`} />
+              </SelectTrigger>
+              <SelectContent>
+                {(yards.data?.items ?? []).map((yard) => (
+                  <SelectItem key={yard.id} value={yard.id}>
+                    {yard.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {yards.data && yards.data.items.length === 0 ? (
+              <p className="text-muted-foreground text-xs">No {noun}s yet — add one under Yards.</p>
+            ) : null}
+          </div>
+
+          {returning ? (
+            <div className="space-y-1">
+              <Label>Equipment Interchange Receipt (EIR)</Label>
+              <ReceiptField
+                value={eir.id}
+                fileName={eir.fileName}
+                label="Upload EIR"
+                onChange={(id, fileName) => setEir({ id, fileName })}
+              />
+              <p className="text-muted-foreground text-xs">Required. A photo or PDF.</p>
+            </div>
+          ) : null}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onCancel}>
+            Back
+          </Button>
+          <Button disabled={!ready || pending} onClick={() => onConfirm(yardId, eir.id)}>
+            {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            {returning ? 'Mark empty returned' : 'Mark at holding yard'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

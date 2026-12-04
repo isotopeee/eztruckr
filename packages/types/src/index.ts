@@ -16,6 +16,7 @@ export * from './schemas/client';
 export * from './schemas/third-party';
 export * from './schemas/payee';
 export * from './schemas/route';
+export * from './schemas/yard';
 export * from './schemas/expense-category';
 export * from './schemas/commission-rule';
 export * from './schemas/shipment';
