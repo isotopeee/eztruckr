@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import type { AllowanceRequest } from '@eztruckr/types';
+import type { AllowanceRequest, AllowanceRequestQueue } from '@eztruckr/types';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { RequestUser } from '../auth/request-user';
 import {
@@ -55,7 +55,7 @@ export class AllowanceRequestsController {
    */
   @Get('allowance-requests')
   @Roles(...CAN_READ_TRIP_CASH)
-  list(@Query() query: AllowanceRequestListQueryDto): Promise<AllowanceRequest[]> {
+  list(@Query() query: AllowanceRequestListQueryDto): Promise<AllowanceRequestQueue> {
     return this.requests.list(query);
   }
 

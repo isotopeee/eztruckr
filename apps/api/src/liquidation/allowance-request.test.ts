@@ -12,6 +12,8 @@ import {
   DisbursementMode,
   ShipmentStatus,
   StaffRole,
+  sum,
+  toDecimalString,
   UserRole,
 } from '@eztruckr/types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -874,11 +876,14 @@ describe('the queue is what is waiting, across every trip', () => {
     );
 
     const pending = await requests.list({ status: AllowanceRequestStatus.PENDING });
-    const mine = pending.filter((row) => row.shipmentId === shipmentId);
+    const mine = pending.items.filter((row) => row.shipmentId === shipmentId);
 
     expect(mine.map((row) => row.id)).toEqual([second.id]);
     // The cross-trip queue lists trips it never loads, so the number has to
     // come back on the row itself.
     expect(mine[0]?.shipmentNumber).toBeTruthy();
+    // The sum covers what is listed, so a declined request is not in it.
+    expect(pending.total).toBe(pending.items.length);
+    expect(pending.totalAmount).toBe(toDecimalString(sum(pending.items.map((row) => row.amount))));
   });
 });

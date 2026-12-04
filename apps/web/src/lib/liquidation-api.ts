@@ -1,6 +1,7 @@
 import type {
   Allowance,
   AllowanceRequest,
+  AllowanceRequestQueue,
   AllowanceRequestListQuery,
   AllowanceSummary,
   ApproveAllowanceRequestInput,
@@ -119,8 +120,8 @@ export function listAllowanceRequests(shipmentId: string): Promise<AllowanceRequ
 /** The cross-trip queue. Defaults to PENDING server-side — what is waiting. */
 export function listAllowanceRequestQueue(
   query: Partial<AllowanceRequestListQuery> = {},
-): Promise<AllowanceRequest[]> {
-  return apiFetch<AllowanceRequest[]>(
+): Promise<AllowanceRequestQueue> {
+  return apiFetch<AllowanceRequestQueue>(
     `/allowance-requests${queryString({ status: query.status })}`,
   );
 }

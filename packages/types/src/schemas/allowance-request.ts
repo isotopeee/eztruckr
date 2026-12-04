@@ -104,6 +104,23 @@ export const allowanceRequestSchema = auditFieldsSchema.extend({
 export type AllowanceRequest = z.infer<typeof allowanceRequestSchema>;
 
 /**
+ * The cross-trip queue, with its sum.
+ *
+ * THE TOTAL COMES FROM THE API because the web app never adds money up itself.
+ * Accounting deciding a morning's requests wants to know how much cash that is
+ * before opening the first trip, the same question the outstanding report
+ * answers for money already out.
+ */
+export const allowanceRequestQueueSchema = z.object({
+  items: z.array(allowanceRequestSchema),
+  total: z.number().int().nonnegative(),
+  /** Sum of the listed amounts. */
+  totalAmount: z.string(),
+});
+
+export type AllowanceRequestQueue = z.infer<typeof allowanceRequestQueueSchema>;
+
+/**
  * Raising one.
  *
  * FOUR FIELDS, AND NO DISBURSEMENT MODE. How the money physically moves — cash

@@ -116,9 +116,10 @@ function PendingAllowanceRequestsCard({ role }: { role: UserRole | undefined }) 
     enabled: decides || asks,
   });
 
-  const rows = requests.data ?? [];
+  const queue = requests.data;
+  const rows = queue?.items ?? [];
 
-  if (rows.length === 0) {
+  if (!queue || rows.length === 0) {
     return null;
   }
 
@@ -132,8 +133,9 @@ function PendingAllowanceRequestsCard({ role }: { role: UserRole | undefined }) 
           {decides ? 'Allowance requests to decide' : 'Allowance requests awaiting accounting'}
         </CardTitle>
         <CardDescription>
-          {rows.length} request{rows.length === 1 ? '' : 's'} raised by dispatch and not yet
-          {decides ? ' answered — approving one releases the cash.' : ' answered.'}
+          {queue.total} request{queue.total === 1 ? '' : 's'} raised by dispatch and not yet
+          answered — {formatMoney(queue.totalAmount)} in total
+          {decides ? '. Approving one releases the cash.' : '.'}
         </CardDescription>
       </CardHeader>
       <CardContent>

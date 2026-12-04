@@ -14,8 +14,11 @@ import {
   isShipmentFinal,
   isShipmentStatus,
   SHIPMENT_STATUS_LABELS,
+  sum,
+  toDecimalString,
   type AllowanceRequest,
   type AllowanceRequestListQuery,
+  type AllowanceRequestQueue,
   type ApproveAllowanceRequestInput,
   type CreateAllowanceRequestInput,
   type DeclineAllowanceRequestInput,
@@ -96,14 +99,20 @@ export class AllowanceRequestsService {
    * manager's colleague's ask from them while leaving it one click away on the
    * trip. Crew cannot reach it at all — a request is not yet money.
    */
-  async list(query: AllowanceRequestListQuery): Promise<AllowanceRequest[]> {
+  async list(query: AllowanceRequestListQuery): Promise<AllowanceRequestQueue> {
     const rows = await this.prisma.client.allowanceRequest.findMany({
       where: { status: query.status },
       include: REQUEST_INCLUDE,
       orderBy: { requestedAt: 'asc' },
     });
 
-    return rows.map(toAllowanceRequest);
+    const items = rows.map(toAllowanceRequest);
+
+    return {
+      items,
+      total: items.length,
+      totalAmount: toDecimalString(sum(items.map((item) => item.amount))),
+    };
   }
 
   async get(id: string): Promise<AllowanceRequest> {
